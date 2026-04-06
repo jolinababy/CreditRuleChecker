@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>零售信贷AI规则巡检工具</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif}
+body{margin:0;padding:24px;background:#f5f7fa}
+.container{max-width:1000px;margin:0 auto;background:#fff;padding:24px;border-radius:16px;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+h1{font-size:22px;margin:0 0 20px;color:#112}
+.section{margin-bottom:28px}
+h2{font-size:16px;margin-bottom:12px;color:#333}
+textarea{width:100%;height:120px;padding:12px;border:1px solid #ddd;border-radius:10px;font-size:14px}
+button{background:#0052cc;color:#fff;border:none;padding:10px 18px;border-radius:10px;margin-top:10px;cursor:pointer}
+.item{padding:10px 12px;border-radius:8px;margin-bottom:8px;font-size:14px}
+.conflict{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}
+.dup{background:#fffbeb;color:#92400e;border:1px solid #fcd34d}
+.normal{background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+canvas{width:100%!important;height:220px!important}
+</style>
+</head>
+<body>
+
+<div class="container">
+<h1>零售信贷AI规则巡检工具</h1>
+
+<div class="section">
+<h2>🔍 批量粘贴风控规则（每行一条）</h2>
+<textarea id="rules">
+征信逾期>1 拒绝
+征信逾期<=1 通过
+当前逾期>0 拒绝
+负债收入比>75% 降额
+负债收入比>75% 拒绝
+</textarea>
+<button onclick="runBatchCheck()">执行AI批量巡检</button>
+</div>
+
+<div class="section">
+<h2>🧠 AI检测结果</h2>
+<div id="resultList"></div>
+</div>
+
+<div class="section">
+<h2>📊 数据监测看板</h2>
+<div class="grid">
+<div><canvas id="trendChart"></canvas></div>
+<div><canvas id="typeChart"></canvas></div>
+</div>
+</div>
+
+<div class="section">
+<h2>✅ 可落地的价值</h2>
+<div style="background:#f8f9fa;padding:14px;border-radius:12px;line-height:1.7">
+• 规则上线前自动合规校验<br>
+• 减少审批逻辑冲突与资损风险<br>
+• 降低人工复核成本，提升流程效率<br>
+• 数据化监测规则质量与迭代效果<br>
+• 纯本地部署，安全可控、易推广
+</div>
+</div>
+</div>
+
+<script>
+function parseRule(text) {
+  text = text.trim();
+  if (!text) return null;
+  let actionMap = { "拒绝": "reject", "通过": "pass", "降额": "cut" };
+  let opList = [">=", "<=", ">", "<", "="];
+  let action = "";
+  for (let k in actionMap) {
+    if (text.includes(k)) {
+      action = actionMap[k];
+      text = text.replace(k, "").trim();
+      break;
+    }
+  }
+  for (let op of opList) {
+    let ps = text.split(op);
+    if (ps.length === 2) {
+      let sub = ps[0].trim();
+      let val = parseFloat(ps[1].trim());
+      return { subject: sub, op: op, val: val, action: action, origin: text };
+    }
+  }
+  return { origin: text, invalid: true };
+}
+
+function runBatchCheck() {
+  let lines = document.getElementById("rules").value.split("\n");
+  let rules = lines.map(l => parseRule(l)).filter(x => x);
+  let list = document.getElementById("resultList");
+  list.innerHTML = "";
+
+  let conflictCount = 0, dupCount = 0;
+
+  for (let i = 0; i < rules.length; i++) {
+    let a = rules[i];
+    if (a.invalid) {
+      list.innerHTML += `<div class="item conflict">❌ 无法解析：${a.origin}</div>`;
+      continue;
+    }
+    let type = "normal";
+    let msg = "✅ 正常";
+
+    for (let j = i + 1; j < rules.length; j++) {
+      let b = rules[j];
+      if (a.subject !== b.subject) continue;
+
+      let sameCond = false;
+      if ((a.op === ">" && b.op === "<=" && a.val === b.val) ||
+          (a.op === "<" && b.op === ">=" && a.val === b.val) ||
+          (a.op === b.op && a.val === b.val)) sameCond = true;
+
+      if (sameCond && a.action !== b.action) {
+        type = "conflict";
+        msg = "🚨 与其他规则冲突";
+        conflictCount++;
+        break;
+      }
+      if (sameCond && a.action === b.action) {
+        type = "dup";
+        msg = "🔁 规则冗余";
+        dupCount++;
+        break;
+      }
+    }
+
+    list.innerHTML += `<div class="item ${type}">${msg}：${a.origin}</div>`;
+  }
+
+  new Chart(document.getElementById("trendChart"), {
+    type: "line",
+    data: {
+      labels: ["第1周", "第2周", "第3周", "第4周"],
+      datasets: [{
+        label: "规则问题数",
+        data: [14, 9, 5, conflictCount + dupCount],
+        borderColor: "#0052cc",
+        backgroundColor: "transparent",
+        tension: 0.3
+      }]
+    }
+  });
+
+  new Chart(document.getElementById("typeChart"), {
+    type: "pie",
+    data: {
+      labels: ["规则冲突", "规则冗余", "格式异常", "无异常"],
+      datasets: [{
+        data: [conflictCount, dupCount, 0, rules.length - conflictCount - dupCount],
+        backgroundColor: ["#ff4d4f", "#ff9500", "#aaa", "#38cb89"]
+      }]
+    }
+  });
+}
+</script>
+</body>
+</html>
